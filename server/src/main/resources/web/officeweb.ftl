@@ -143,6 +143,7 @@
 
 <p style="text-align:center;">
 <div id="button-area" style="display: none;">
+    <span id="formula-warning" role="status" hidden style="color:#a43c00">未完成全表重算，公式结果可能未更新，请用 Excel 核对。</span>
     <label><button onclick="tiaozhuan()">跳转HTML预览</button></label>
     <button id="confirm-button" onclick="print()">打印</button>
 </div>
@@ -150,6 +151,35 @@
 
 <script src="xlsx/luckyexcel.umd.js"></script>
 <script>
+    function createFormulaUpdater(sheets) {
+        // refreshFormula 同步遍历整个工作簿。只统计导入元数据，避免扫描网格。
+        var formulas = 0, cells = 0, timer, refreshing = false;
+        for (var i = 0; i < sheets.length; i++) {
+            formulas += (sheets[i].calcChain || []).length;
+            cells += (sheets[i].celldata || []).length;
+        }
+        return function (event) {
+            if (!event || event.type !== 'datachange' || !formulas || refreshing) return;
+            var warning = document.getElementById('formula-warning');
+            if (formulas > 1000 || cells > 400000 || typeof luckysheet.refreshFormula !== 'function') {
+                warning.hidden = false;
+                return;
+            }
+            clearTimeout(timer);
+            timer = setTimeout(function () {
+                refreshing = true;
+                try {
+                    luckysheet.refreshFormula();
+                    warning.hidden = true;
+                } catch (error) {
+                    warning.hidden = false;
+                } finally {
+                    refreshing = false;
+                }
+            }, 150);
+        };
+    }
+
     function tiaozhuan(){
         var test = window.location.href;
         test = test.replace(new RegExp("&officePreviewType=xlsx",("gm")),"");
@@ -353,6 +383,7 @@
                         userInfo: exportJson.info.name.creator,
                         // 添加加载完成的回调
                         hook: {
+                            updated: createFormulaUpdater(exportJson.sheets),
                             workbookCreateAfter: function() {
                                 resolve();
                             }
