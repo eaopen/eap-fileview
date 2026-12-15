@@ -143,43 +143,15 @@
 
 <p style="text-align:center;">
 <div id="button-area" style="display: none;">
-    <span id="formula-warning" role="status" hidden style="color:#a43c00">未完成全表重算，公式结果可能未更新，请用 Excel 核对。</span>
+    <span id="formula-warning" role="status" hidden style="color:#a43c00;background:#fff4df;position:relative;z-index:10">未完成全表重算，公式结果可能未更新，请用 Excel 核对。</span>
     <label><button onclick="tiaozhuan()">跳转HTML预览</button></label>
     <button id="confirm-button" onclick="print()">打印</button>
 </div>
 <div id="luckysheet" style="margin:0px;padding:0px;position:absolute;width:100%;left: 0px;top: 20px;bottom: 0px;outline: none;"></div>
 
-<script src="xlsx/luckyexcel.umd.js"></script>
+<script src="xlsx/luckyexcel.umd.js?v=20261215"></script>
+<script src="xlsx/formula-preview.js?v=20261215"></script>
 <script>
-    function createFormulaUpdater(sheets) {
-        // refreshFormula 同步遍历整个工作簿。只统计导入元数据，避免扫描网格。
-        var formulas = 0, cells = 0, timer, refreshing = false;
-        for (var i = 0; i < sheets.length; i++) {
-            formulas += (sheets[i].calcChain || []).length;
-            cells += (sheets[i].celldata || []).length;
-        }
-        return function (event) {
-            if (!event || event.type !== 'datachange' || !formulas || refreshing) return;
-            var warning = document.getElementById('formula-warning');
-            if (formulas > 1000 || cells > 400000 || typeof luckysheet.refreshFormula !== 'function') {
-                warning.hidden = false;
-                return;
-            }
-            clearTimeout(timer);
-            timer = setTimeout(function () {
-                refreshing = true;
-                try {
-                    luckysheet.refreshFormula();
-                    warning.hidden = true;
-                } catch (error) {
-                    warning.hidden = false;
-                } finally {
-                    refreshing = false;
-                }
-            }, 150);
-        };
-    }
-
     function tiaozhuan(){
         var test = window.location.href;
         test = test.replace(new RegExp("&officePreviewType=xlsx",("gm")),"");
@@ -287,7 +259,7 @@
 
             let worker;
             try {
-                worker = new Worker('xlsx/luckyexcel-worker.js');
+                worker = new Worker('xlsx/luckyexcel-worker.js?v=20261215');
             } catch (error) {
                 transformOnMainThread(value, name, resolve, reject);
                 return;
@@ -354,6 +326,7 @@
             requestAnimationFrame(() => {
                 try {
                     window.luckysheet.destroy();
+                    const preview = prepareFormulaPreview(exportJson.sheets);
                     window.luckysheet.create({
                         container: 'luckysheet',
                         lang: "zh",
@@ -363,13 +336,13 @@
                             exportXlsx: true,
                         },
                         allowCopy: true, // 是否允许拷贝
-                showtoolbar:  ${xlsxshowtoolbar?string('true','false')},  // 是否显示工具栏
+                showtoolbar: !preview.readOnly && ${xlsxshowtoolbar?string('true','false')},  // 是否显示工具栏
                 showinfobar: true, // 是否显示顶部信息栏
                 // myFolderUrl: "/",//作用：左上角<返回按钮的链接
                 showsheetbar: true, // 是否显示底部sheet页按钮
                 showstatisticBar: true, // 是否显示底部计数栏
                 sheetBottomConfig: true, // sheet页下方的添加行按钮和回到顶部按钮配置
-                allowEdit: ${(xlsxallowEdit!false)?string('true','false')},// 是否允许前台编辑
+                allowEdit: !preview.readOnly && ${(xlsxallowEdit!false)?string('true','false')},// 是否允许前台编辑
                 enableAddRow: false, // 允许增加行
                 enableAddCol: false, // 允许增加列
                 userInfo: false, // 右上角的用户信息展示样式
@@ -383,8 +356,9 @@
                         userInfo: exportJson.info.name.creator,
                         // 添加加载完成的回调
                         hook: {
-                            updated: createFormulaUpdater(exportJson.sheets),
+                            updated: preview.updated,
                             workbookCreateAfter: function() {
+                                preview.ready();
                                 resolve();
                             }
                         }

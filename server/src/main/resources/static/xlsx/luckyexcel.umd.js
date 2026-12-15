@@ -2614,7 +2614,7 @@ var LuckySheetCelldata = /** @class */function (_super) {
       // console.log(ref, t, si);
       if (ref != null || formulaValue != null && formulaValue.length > 0) {
         formulaValue = method_1.escapeCharacter(formulaValue);
-        cellValue.f = "=" + formulaValue;
+        cellValue.f = "=" + (formulaValue ? this.htmlDecode(formulaValue) : formulaValue);
       }
     }
     var familyFont = null;
@@ -2968,6 +2968,7 @@ var LuckySheetCelldata = /** @class */function (_super) {
     }
     if (v != null) {
       var value = v[0].value;
+      if (f && t === "str" && !value) cellValue.cachedEmptyString = true;
       if (/&#\d+;/.test(value)) {
         value = this.htmlDecode(value);
       }
@@ -3775,6 +3776,7 @@ var LuckyFile = /** @class */function (_super) {
       }
       if (sheet.dataVerification != null) {
         sheetout.dataVerification = sheet.dataVerification;
+        if (sheet.validationOverflow) sheetout.validationOverflow = true;
       }
       if (sheet.hyperlink != null) {
         sheetout.hyperlink = sheet.hyperlink;
@@ -4399,6 +4401,7 @@ var LuckySheet = /** @class */function (_super) {
     var extLst = this.readXml.getElementsByTagName("extLst/ext/x14:dataValidations/x14:dataValidation", this.sheetFile) || [];
     rows = rows.concat(extLst);
     var dataVerification = {};
+    var remaining = 2000;
     for (var i = 0; i < rows.length; i++) {
       var row = rows[i];
       var attrList = row.attributeList;
@@ -4418,13 +4421,37 @@ var LuckySheet = /** @class */function (_super) {
         operator = method_1.getXmlAttibute(attrList, "operator", null);
         var peelOffData = method_1.getPeelOffX14(formulaValue);
         sqref = peelOffData === null || peelOffData === void 0 ? void 0 : peelOffData.sqref;
-        sqrefIndexArr = method_1.getMultiSequenceToNum(sqref, this.dataVerificationSelectCount);
         valueArr = method_1.getMultiFormulaValue(peelOffData === null || peelOffData === void 0 ? void 0 : peelOffData.formula);
       } else {
         operator = method_1.getXmlAttibute(attrList, "operator", null);
         sqref = method_1.getXmlAttibute(attrList, "sqref", null);
-        // sqrefIndexArr = getMultiSequenceToNum(sqref, this.dataVerificationSelectCount);
+        if (type !== "list" || /^(1|true)$/.test(attrList.showDropDown)) continue;
+        // Only literal options here. Named ranges and formulas must not become selectable text.
+        if (!/<formula1>(?:"|&quot;)[\s\S]*(?:"|&quot;)<\/formula1>/.test(formulaValue)) continue;
         valueArr = method_1.getMultiFormulaValue(formulaValue);
+      }
+      // Luckysheet renders option labels as HTML. Do not pass markup from the file.
+      if (type === "list" && valueArr[0]) {
+        valueArr[0] = valueArr[0].replace(/&#(\d{1,5});/g, function (_, n) { return String.fromCharCode(n); });
+        if (valueArr[0].includes("<") || valueArr[0].length > 8192) continue;
+      }
+      // Bound expansion before allocating entries, including x14 whole-column rules.
+      var areas = (sqref || "").replace(/\$/g, "").toUpperCase().trim().split(/\s+/);
+      for (var a = 0; a < areas.length; a++) {
+        if (!/^[A-Z]{1,3}\d{1,7}(:[A-Z]{1,3}\d{1,7})?$/.test(areas[a])) continue;
+        var ends = areas[a].split(":");
+        var first = method_1.getSingleSequenceToNum(ends[0]).split("_").map(Number);
+        var last = ends.length === 1 ? first : method_1.getSingleSequenceToNum(ends[1]).split("_").map(Number);
+        remaining -= (Math.abs(last[0] - first[0]) + 1) * (Math.abs(last[1] - first[1]) + 1);
+        if (remaining < 0) {
+          this.validationOverflow = true;
+          return {};
+        }
+        for (var r = Math.min(first[0], last[0]); r <= Math.max(first[0], last[0]); r++) {
+          for (var c = Math.min(first[1], last[1]); c <= Math.max(first[1], last[1]); c++) {
+            sqrefIndexArr.push(r + "_" + c);
+          }
+        }
       }
       var _type = constant_1.DATA_VERIFICATION_MAP[type];
       var _type2 = null;
