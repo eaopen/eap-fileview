@@ -3,7 +3,7 @@
 // before loading the UMD bundle.
 self.window = self;
 
-importScripts('./luckyexcel.umd.js');
+importScripts('./luckyexcel.umd.js?v=20261215');
 
 self.console.log = function () {};
 

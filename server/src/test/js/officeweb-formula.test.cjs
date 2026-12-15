@@ -6,7 +6,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const template = fs.readFileSync(path.join(__dirname, '../../main/resources/web/officeweb.ftl'), 'utf8');
-const source = template.match(/function createFormulaUpdater\(sheets\) \{[\s\S]*?\n    \}/)[0];
+const source = fs.readFileSync(path.join(__dirname, '../../main/resources/static/xlsx/formula-preview.js'), 'utf8');
 const change = { type: 'datachange' };
 
 function setup(sheets) {
@@ -18,12 +18,12 @@ function setup(sheets) {
         setTimeout: fn => { pending.add(fn); return fn; },
         clearTimeout: fn => pending.delete(fn)
     };
-    const update = vm.runInNewContext('(' + source + ')', context)(sheets);
-    return { update, warning, pending, engine: context.luckysheet };
+    const preview = vm.runInNewContext(source + '\nprepareFormulaPreview', context)(sheets);
+    return { ...preview, update: preview.updated, warning, pending, engine: context.luckysheet };
 }
 
 test('only data changes schedule a refresh, bursts coalesce and refresh cannot recurse', () => {
-    assert.match(template, /updated: createFormulaUpdater\(exportJson.sheets\)/);
+    assert.match(template, /updated: preview\.updated/);
     const { update, pending, engine, warning } = setup([{}, { calcChain: [{}] }]);
     update({ type: 'resize' });
     assert.equal(pending.size, 0);
@@ -44,7 +44,7 @@ test('no grid scan or forced recalculation on plain or oversized workbooks', () 
         [[{ calcChain: [{}], celldata: Array(400001) }], false]
     ]) {
         const { update, pending, warning } = setup(sheets);
-        assert.equal(warning.hidden, true);
+        assert.equal(warning.hidden, hidden);
         update(change);
         assert.equal(pending.size, 0);
         assert.equal(warning.hidden, hidden);
@@ -60,4 +60,38 @@ test('failed refresh warns and a later change can recover', () => {
     update(change);
     [...pending][0]();
     assert.equal(warning.hidden, true);
+});
+
+test('repair absent chain and schedule missing results only once', () => {
+    const sheet = { index: '2', celldata: [{r: 2, c: 3, v: { f: '=A1' }}] };
+    const { ready, pending, update } = setup([sheet]);
+    assert.equal(JSON.stringify(sheet.calcChain), '[{"r":2,"c":3,"index":"2"}]');
+    ready();
+    ready();
+    assert.equal(pending.size, 1);
+    pending.clear();
+    update({type: 'datachangeAll_filter'});
+    assert.equal(pending.size, 0);
+    update({type: 'datachangeAll'});
+    assert.equal(pending.size, 1);
+});
+
+test('preserve valid false, zero, empty string and cached text', () => {
+    const celldata = [false, 0, '', 'saved'].map((v, r) => ({
+        r, c: 1, v: { f: '=A1', v, cachedEmptyString: v === '' }
+    }));
+    const { ready, pending, readOnly } = setup([{ celldata }]);
+    ready();
+    assert.equal(readOnly, false);
+    assert.equal(pending.size, 0);
+});
+
+test('high-cost and unsupported references lock every sheet before rendering', () => {
+    for (const f of ['=SUM(A1:B200001)', '=SUM(A:A)', '=SUM(1:5)', '=[1]Tab!A1', '=_xlfn.XLOOKUP(A1,B1,C1)']) {
+        const input = { dataVerification: { '3_1': { type: 'dropdown' } } };
+        const { readOnly, warning } = setup([input, {celldata: [{v: {f}}]}]);
+        assert.equal(readOnly, true);
+        assert.equal(warning.hidden, false);
+        assert.equal(Object.keys(input.dataVerification).length, 0);
+    }
 });
